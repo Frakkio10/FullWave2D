@@ -399,10 +399,8 @@ int maxwell_2d_omode (struct inputdata *data) {
             if (jmin < npml + 1)       jmin = npml + 1;
             if (jmax > ny - npml - 1)  jmax = ny - npml - 1;
             for (j = jmin; j <= jmax; j++) {
-                I_r += ampl_emi[j][0]*ampl_rec[j][0]
-                       *cos(-phase_rec[j][0] - data->phase_ref[j][0]);
-                Q_r += ampl_emi[j][0]*ampl_rec[j][0]
-                       *sin(-phase_rec[j][0] - data->phase_ref[j][0]);
+                I_r += ampl_rec[j][0] * cos(-phase_rec[j][0] - data->phase_ref[j][0]);
+                Q_r += ampl_rec[j][0] * sin(-phase_rec[j][0] - data->phase_ref[j][0]);
             }
             I_r /= (jmax - jmin + 1);
             Q_r /= (jmax - jmin + 1);
@@ -416,6 +414,18 @@ int maxwell_2d_omode (struct inputdata *data) {
         }
     }
 
+    /* debug: outside even/odd block, fires at last timestep regardless */
+    if (n == nt && n_recv > 0) {
+        int r;
+        for (r = 0; r < n_recv; r++) {
+            fprintf(stderr, "RX%d: yrecv=%d ampl_rec=%f ampl_emi=%f ampl_recv=%f\n",
+                  r, yrecv[r],
+                  ampl_rec[yrecv[r]][0],
+                  ampl_emi[yrecv[r]][0],
+                  data->ampl_recv[r]);
+        }
+        fflush(stderr);
+    }
     wt += wdt;
     if (wt > PI)
       wt -= 2.0*PI;

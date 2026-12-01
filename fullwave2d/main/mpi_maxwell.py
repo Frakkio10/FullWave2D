@@ -575,7 +575,7 @@ def scatterv_maxwell_HW(input_data, ne_lin, h5_filename,
         n = np.fft.irfft2(nk, norm = 'forward')
         # delta_ne = n[652:1676]
         # delta_ne = n[1601:2287, 1601:2287]
-        delta_ne = n[-1500:,-1500:]
+        delta_ne = n[-1600:-100,-1600:-100]
         ne_tot = ne_lin * (1 + fluct_lvl * delta_ne / delta_ne.max())
         local_inp.ne = ne_tot.T.astype(np.double)
         #amp, phase = fw2d_wrapper(local_inp)
