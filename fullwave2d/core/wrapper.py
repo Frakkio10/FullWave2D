@@ -103,10 +103,18 @@ class InputData (object):
         self.angle_gola = kwargs.get('angle_gola', None)
         self.dtheta     = kwargs.get('dtheta', 0)
         self.antenna    = kwargs.get('antenna', None) # 'difdop' or 'dreve'
-        self._antenna_setup()
+        self.antenna_type = kwargs.get('antenna_type', 'gaussian')  # 'gaussian' or 'horn'
+        self.horn_width   = kwargs.get('horn_width',  0.05)   # m
+        self.horn_length  = kwargs.get('horn_length', 0.5)    # m
+        self.antenna_setup()
 
         self.subdir     = kwargs.get('subdir', None)
         self.save_diag  =  kwargs.get('save_diag', True)
+        
+        # PCR receiver array
+        self.n_recv     = kwargs.get('n_recv', 0)
+        self.yrecv      = kwargs.get('yrecv', np.array([], dtype=np.int32))
+        self.recv_width = kwargs.get('recv_width', 0)
 
     def get_outp_dir(self, **kwargs):
         """
@@ -234,89 +242,71 @@ class InputData (object):
         inputs = [InputData.load_pickle(p) for p in paths]
         return visualize.display_results(inputs, **kwargs)
 
-    def _antenna_setup(self):
-        """
-        Create the initial Gaussian field amplitude and phase at the antenna position (No wavefront curvature).
-        """
-        lam = self.lam
-        w0 = self.waist
-        dx = self.dx
-        ny = self.ny
-        TFSF = self.TFSF
-
-        y_ant = self.yante - (TFSF)/2 * dx
-        # y_ant = self.yante
-        x,y = self.get_xy_coords(full_ext=True)
-
-        # alp = np.deg2rad(self.angle)
-        # dphase = - 2*pi * self.f0/c * dx * np.sin(alp)
-        # ampl = np.flip(np.exp( - (np.cos(alp) * (y - y_ant) / w0)**2), axis=0)
-        # phase = np.cumsum(np.ones_like(y) * dphase)
-        
-        # # Adjust phase to wrap around -PI to PI
-        # phase = (phase + np.pi) % (2 * np.pi) - np.pi
-
-        # self.ampl_inc = ampl
-        # self.phase_inc = phase
-        
-        alp = np.deg2rad(self.angle)
-        #dphase = - 2*pi * self.f0/c * dx * np.sin(alp)
-        #ampl = np.flip(np.exp( - (np.cos(alp) * (y - y_ant) / w0)**2), axis=0)
-        #phase = np.cumsum(np.ones_like(y) * dphase)
-        
-        aux = (np.cos(alp) * (y - y_ant) / (w0)) ** 2
-        ampl = np.exp(-aux)
-        ampl = np.flip(ampl, axis = 0)     
-        
-        dphase = - 2 * np.pi * self.f0 / c * dx * np.sin(alp)
-        phase = np.cumsum(np.ones_like(y) * dphase)
-        
-        #if (phase.any() < -np.pi):
-         #   phase += 2 * np.pi
-        phase = (phase + np.pi) % (2 * np.pi) - np.pi
-
-        # Adjust phase to wrap around -PI to PI
-        #phase = (phase + np.pi) % (2 * np.pi) - np.pi
-
-        self.ampl_inc = ampl
-        self.phase_inc = phase
-
     def antenna_setup(self):
         """
-        EXPERIMENTAL function (not used yet):
-        The idea is to setup amplitude and phase at the antenna position
-        taking into account the wavefront curvature accumulated during vacuum-
-        propagation.
+        Compute the incident field amplitude and phase at the antenna plane.
+        Dispatches to _gaussian_setup or _horn_setup depending on antenna_type.
         """
-        lam = self.lam
-        w0 = self.waist
-        dx = self.dx
-        ny = self.ny
+        if self.antenna_type == 'gaussian':
+            self._gaussian_setup()
+        elif self.antenna_type == 'horn':
+            self._horn_setup()
+        else:
+            raise ValueError(f"Unknown antenna_type '{self.antenna_type}'. Must be 'gaussian' or 'horn'.")
+
+    def _gaussian_setup(self):
+        """
+        Gaussian beam profile at the antenna plane.
+        Amplitude: Gaussian envelope centered at yante with waist w0.
+        Phase: linear ramp corresponding to tilt angle.
+        """
+        dx   = self.dx
         TFSF = self.TFSF
-        alp = self.angle # incidence angle [deg] (wrt separatrix normal)
+        alp  = np.deg2rad(self.angle)
 
-        a = 0.7 # minor radius [m]
-        R = 2.4 # major radius   [m]
-        rgola = 4.3 # radial distance antenna-plasma core  [m]
-        d_ant = rgola - R - 1.2 # radial distance antenna-separatrix [m]
+        y_ant = self.yante - (TFSF / 2) * dx
+        _, y  = self.get_xy_coords(full_ext=True)
 
-        self.yante = self.yante - (TFSF) * dx
-        y_ant = self.yante 
-        y = np.linspace(-(ny+TFSF)*dx/2, (ny+TFSF)*dx/2, ny+2*TFSF)
-        x = np.array([0])
-        X, Y = np.meshgrid(x,y)
+        ampl = np.exp(-(np.cos(alp) * (y - y_ant) / self.waist) ** 2)
+        ampl = np.flip(ampl, axis=0)
 
-        origin = [0, 0] # rotate about this point
-        Xr, Yr = rotate2D(X, Y, alp, origin)
+        dphase = -2 * np.pi * self.f0 / c * dx * np.sin(alp)
+        phase  = np.cumsum(np.ones_like(y) * dphase)
+        phase  = (phase + np.pi) % (2 * np.pi) - np.pi
+        
+        self.ampl_inc  = ampl
+        self.phase_inc = phase
+        self.phase_ref = phase  # for gaussian, reference = phase_inc
 
-        gauss_beam = GaussianBeam(lam, w0)
-        ampl = gauss_beam.ampl(Xr - d_ant, Yr)
-        ampl[:TFSF] = 0.0
-        ampl[-TFSF:] = 0.0
-        phase = gauss_beam.phase(Xr - d_ant, Yr)
+    def _horn_setup(self):
+        """
+        Horn antenna profile at the antenna plane.
+        Amplitude: uniform (rect) within horn aperture, zero outside.
+        Phase: quadratic from horn geometry + linear tilt.
+        """
+        dx   = self.dx
+        TFSF = self.TFSF
+        alp  = np.deg2rad(self.angle)
 
-        self.ampl_inc = ampl.flatten() / np.max(ampl)
-        self.phase_inc = phase.flatten()
+        y_ant = self.yante - (TFSF / 2) * dx
+        _, y  = self.get_xy_coords(full_ext=True)
+
+        # uniform amplitude within aperture
+        ampl = np.where(np.abs(y - y_ant) <= self.horn_width / 2, 1.0, 0.0)
+        ampl = np.flip(ampl, axis=0)
+
+        # tilt phase only — reference for PCR demodulation
+        phase_tilt = np.cumsum(np.ones_like(y) * (-2 * np.pi * self.f0 / c * dx * np.sin(alp)))
+        phase_tilt = (phase_tilt + np.pi) % (2 * np.pi) - np.pi
+
+        # full phase including horn curvature — used for sourcing the field
+        phase_horn = np.pi * (y - y_ant) ** 2 / (self.lam * self.horn_length)
+        phase_full = (phase_horn + phase_tilt + np.pi) % (2 * np.pi) - np.pi
+
+        self.ampl_inc  = ampl
+        self.phase_inc = phase_full   # sourcing ez_inc in C
+        self.phase_ref = phase_tilt   # PCR demodulation reference
+
 
     def get_tracing_data(self, antenna='difdop'):
         # """ Convenience function for calling tracingdat.get_tracing_data()."""
@@ -380,6 +370,12 @@ class OutputData (object):
         - outp.ez_inc: reference field (without plasma i.e. free propagation)
         - outp.doppler_data: Amplitude and phase evolution (as a result of
                             parallelized simulation sequence)
+        - outp.recv_ampl: amplitude time series per receiver (PCR mode only),
+                        shape (n_timesteps, n_recv)
+        - outp.recv_phase: phase time series per receiver (PCR mode only),
+                        shape (n_timesteps, n_recv)
+        - outp.recv_S:    complex signal per receiver (PCR mode only),
+                        shape (n_timesteps, n_recv), computed as ampl * exp(i*phase)
     """
     def __init__(self, name, subdir=None, compress_factor=1, **kwargs):
 
@@ -401,6 +397,13 @@ class OutputData (object):
         # if it exsists, load the Doppler antenna data:
         if Path(self.outp_dir / 'ampl_phase.npy').exists():
             self.doppler_data = np.load(self.outp_dir / 'ampl_phase.npy')
+            
+        # if it exists, load the PCR receiver data:
+        if Path(self.outp_dir / 'recv_ampl_phase.npy').exists():
+            recv_data = np.load(self.outp_dir / 'recv_ampl_phase.npy')
+            self.recv_ampl  = recv_data[:, 0::2]   # shape (n_timesteps, n_recv)
+            self.recv_phase = recv_data[:, 1::2]   # shape (n_timesteps, n_recv)
+            self.recv_S     = self.recv_ampl * np.exp(1j * self.recv_phase)  # complex signal
 
     def save_to_pickle(self, path, mkdir=False):
         """ Save this class instance to a binary .pkl file """
@@ -547,26 +550,33 @@ maxw = maxw_lib.main
 maxw.restype = None
 # declare argument types expected by the C function:
 maxw.argtypes = [
-                    ctypes.c_double,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_int,
-                    ctypes.c_double,
-                    ctypes.c_int,       # npml
-                    ctypes.c_double,    # reflmax
-                    ctypes.c_int,       # TFSF
-                    ctypes.c_int,       # xante
+                    ctypes.c_double,                 # f0
+                    ctypes.c_int,                    # nt
+                    ctypes.c_int,                    # nx
+                    ctypes.c_int,                    # ny
+                    ctypes.c_double,                 # dx
+                    ctypes.c_int,                    # npml
+                    ctypes.c_double,                 # reflmax
+                    ctypes.c_int,                    # TFSF
+                    ctypes.c_int,                    # xante
 
-                    ctypes.c_char,
-                    doublepp,           # ne
-                    doublepp,           # b0
-                    POINTER(ctypes.c_double),
-                    POINTER(ctypes.c_double),
-                    doublepp,
-                    doublepp,
+                    ctypes.c_char,                   # mode
+                    doublepp,                        # ne
+                    doublepp,                        # b0
+                    POINTER(ctypes.c_double),        # ampl_ant
+                    POINTER(ctypes.c_double),        # fase_ant
+                    doublepp,                        # ampl_inc
+                    doublepp,                        # phase_inc
+                    doublepp,                        # phase_ref
 
-                    ctypes.c_bool,
-                    ctypes.c_char_p
+                    ctypes.c_int,                    # n_recv
+                    np.ctypeslib.ndpointer(dtype=np.int32, flags='C_CONTIGUOUS'),  # yrecv
+                    ctypes.c_int,                    # recv_width
+                    POINTER(ctypes.c_double),        # ampl_recv
+                    POINTER(ctypes.c_double),        # fase_recv
+
+                    ctypes.c_bool,                   # save_diag
+                    ctypes.c_char_p                  # outp_dir
                 ]
 
 def to_double_pointer(arr):
@@ -577,7 +587,7 @@ def to_double_pointer(arr):
     return (arr.ctypes.data + np.arange(arr.shape[0]) * arr.strides[0]).astype(np.uintp)
 
 
-def fw2d_wrapper(inp, make_outp_dir=True):
+def fw2d_wrapper(inp, make_outp_dir=True, return_pcr=True):
 
     """
     Performs the type conversion via ctypes in order to pass
@@ -627,7 +637,7 @@ def fw2d_wrapper(inp, make_outp_dir=True):
     nepp = to_double_pointer(ne)
 
     if inp.mode == 'O':
-        b0 = np.zeros((inp.ny, inp.nx))
+        inp.b0 = np.zeros((inp.ny, inp.nx))
     else:
         if inp.b0 is None:
             print('Warning: X-mode but no magnetic field provided. Assuming B=0.')
@@ -635,15 +645,42 @@ def fw2d_wrapper(inp, make_outp_dir=True):
         else:
             b0 = inp.b0
 
+    b0 = np.flip(inp.b0, axis=0)
+    b0 = np.flip(b0, axis=1)
+    b0 = np.ascontiguousarray(b0, dtype=np.double)
+
     b0pp = to_double_pointer(b0)
 
     # amplitude and phase at the antenna, to be passed by reference
     ampl = ctypes.c_double(0.0)
     phase = ctypes.c_double(0.0)
 
-    ampl_incpp = to_double_pointer(inp.ampl_inc)
-    phase_incpp = to_double_pointer(inp.phase_inc)
+    ampl_inc  = inp.ampl_inc.reshape(-1, 1) if inp.ampl_inc.ndim == 1 else inp.ampl_inc
+    phase_inc = inp.phase_inc.reshape(-1, 1) if inp.phase_inc.ndim == 1 else inp.phase_inc
 
+    ampl_incpp  = to_double_pointer(ampl_inc)
+    phase_incpp = to_double_pointer(phase_inc)
+    phase_ref = getattr(inp, 'phase_ref', inp.phase_inc)
+    phase_ref = phase_ref.reshape(-1, 1) if phase_ref.ndim == 1 else phase_ref
+    phase_refpp = to_double_pointer(phase_ref)  
+    # PCR receiver array — getattr for backward compatibility with old DBS inputs
+    n_recv_val     = getattr(inp, 'n_recv', 0)
+    yrecv_val      = getattr(inp, 'yrecv', np.array([], dtype=np.int32))
+    recv_width_val = getattr(inp, 'recv_width', 0)
+
+    n_recv     = ctypes.c_int(n_recv_val)
+    yrecv      = np.ascontiguousarray(
+        yrecv_val if n_recv_val > 0 else np.array([0], dtype=np.int32),
+        dtype=np.int32)
+    recv_width = ctypes.c_int(recv_width_val)
+
+    if n_recv_val > 0:
+        ampl_recv = (ctypes.c_double * n_recv_val)(*([0.0] * n_recv_val))
+        fase_recv = (ctypes.c_double * n_recv_val)(*([0.0] * n_recv_val))
+    else:
+        ampl_recv = (ctypes.c_double * 1)(0.0)
+        fase_recv = (ctypes.c_double * 1)(0.0)
+    
     maxw(
          ctypes.c_double(inp.f0),
          ctypes.c_int(inp.nt),
@@ -664,16 +701,30 @@ def fw2d_wrapper(inp, make_outp_dir=True):
 
          ampl_incpp,
          phase_incpp,
+         phase_refpp,
+         
+         n_recv,
+         yrecv,
+         recv_width,
+         ampl_recv,
+         fase_recv,
+
          ctypes.c_bool(inp.save_diag),
          ctypes.c_char_p(str(outp_dir).encode('utf-8'))
         )
+    
 
     # automatically convert the .dat files into .npy files for efficiency
     fn_field     = Path(outp_dir) / 'ez_t.dat'
     fn_field_inc = Path(outp_dir) / 'ez_t_inc.dat'
     # fn_field_anim= Path(outp_dir) / 'ez_anim.dat'
     fn_antenna   = Path(outp_dir) / 'ant_signal_t.dat'
-
+    
+    # convert recv_ampl_phase.dat to npy if it exists
+    fn_recv = Path(outp_dir) / 'recv_ampl_phase.dat'
+    if fn_recv.exists():
+        OutputData.txt_to_npy(fn_recv, override=True)
+        
     for fn in [fn_field, fn_field_inc]:
         Nx = (inp.nx+2*inp.TFSF)
         Ny = (inp.ny+2*inp.TFSF)
@@ -697,8 +748,14 @@ def fw2d_wrapper(inp, make_outp_dir=True):
     #     OutputData.extract(inp.name, subdir, new_subdir)
 
 
-    return ampl.value, phase.value
+    # collect PCR output directly from ctypes arrays
+    ampl_recv_out = list(ampl_recv)[:n_recv_val] if n_recv_val > 0 else []
+    fase_recv_out = list(fase_recv)[:n_recv_val] if n_recv_val > 0 else []
 
+    if return_pcr:
+        return ampl.value, phase.value, ampl_recv_out, fase_recv_out
+    else:
+        return ampl.value, phase.value
 # %%
 
 def transform_resolution(arr, ny, nx):
