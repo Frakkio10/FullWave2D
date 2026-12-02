@@ -25,10 +25,14 @@ SRC_DIR = ROOT_DIR.joinpath('src/')
 # default Data directory, change it with
 DATA_DIR = ROOT_DIR.parent.joinpath('data/')
 
+
 # fw2d Simulation output directory
 FW2D_DATA_DIR = DATA_DIR.joinpath('fw2d/')
 FW2D_irene_DATA_DIR = DATA_DIR.joinpath('fw2d_irene/')
 FW2D_marconi_DATA_DIR = DATA_DIR.joinpath('fw2d_marconi/')
+
+DATA_BEAM_DIR = FW2D_DATA_DIR.joinpath('data/beamtracing')
+DATA_FDOP_DIR = FW2D_DATA_DIR.joinpath('data/fDop_estimation')
 
 # fw2d analysed results output directory 
 DATA_ANALYSED_DIR        = ROOT_DIR.parent.joinpath('data_analysed/')
@@ -129,5 +133,7 @@ DENORMALIZATION = {
 
 # Synthetic fuctuation maps directory
 SYNTH_MAP_DIR = DATA_DIR.joinpath('ne_fluct/synthetic_map/')
+IRFM_palette = ['#E50019', '#3E4A83', '#A72587','#00939D', '#DA837B', '#7E9CBB', '#BD987A', '#FFCD31',]
+LPP_palette = ['#000090', '#90B4FF', '#FF5500', '#C00020', '#00A050', '#B40090', '#323232', '#E6E6E6', ]
 
 # %%
